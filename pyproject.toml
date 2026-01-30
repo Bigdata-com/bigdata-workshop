@@ -1,0 +1,12 @@
+[project]
+name = "bigdata-workshop"
+version = "0.1.0"
+description = "BigData Agents API Workshop"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "altair>=6.0.0",
+    "httpx>=0.28.1",
+    "jupyter>=1.1.1",
+    "vl-convert-python>=1.9.0.post1",
+]
