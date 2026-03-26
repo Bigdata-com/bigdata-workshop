@@ -7,6 +7,12 @@ Helper functions for executing workflow templates with streaming output.
 from typing import Optional
 
 from .client import get_client
+from .models import (
+    SubAgentCompletedAuditV1,
+    SubAgentStartedAuditV1,
+    parse_audit_trace,
+    parse_message,
+)
 from .stream import parse_workflow_stream
 from .summary import print_research_summary
 
@@ -25,7 +31,7 @@ def execute_workflow(
 ) -> dict:
     """
     Execute a workflow template and return structured results.
-    
+
     Args:
         template: Template ID (string) or inline template definition (dict)
         input_values: Input values for template placeholders
@@ -37,23 +43,23 @@ def execute_workflow(
         show_actions: Display ACTION messages (default True)
         show_summary: Display summary after completion (default True)
         client: Optional httpx client (uses shared client if not provided)
-    
+
     Returns:
-        dict with: answer, messages, usage, message_types, tool_trajectory, final_plan
+        dict with: answer, messages, consumption, message_types, tool_trajectory, final_plan
     """
     if client is None:
         client = get_client()
-    
+
     result = {
         "answer": "",
         "messages": [],
-        "usage": {},
+        "consumption": {},
         "message_types": [],
         "tool_trajectory": [],
         "final_plan": None,
         "sources": [],
     }
-    
+
     payload = {
         "template": template,
         "model_name": model,
@@ -64,7 +70,7 @@ def execute_workflow(
         payload["time_range"] = time_range
     if reducer_config:
         payload["reducer_config"] = reducer_config
-    
+
     # Print workflow header
     print("Executing workflow...")
     if isinstance(template, dict):
@@ -74,87 +80,97 @@ def execute_workflow(
     if input_values:
         print(f"Input: {input_values}")
     print("=" * 80)
-    
+
     with client.stream("POST", "/v1/workflow/execute", json=payload) as response:
         response.raise_for_status()
-        
+
         for event in parse_workflow_stream(response):
-            delta = event.get("delta", {})
-            msg_type = delta.get("type")
-            role = delta.get("role", "assistant")
+            raw_delta = event.get("delta", {})
+            msg = parse_message(raw_delta)
             result["messages"].append(event)
-            
+
             # Track message types
-            if msg_type:
-                result["message_types"].append(msg_type)
-            
+            if msg.type:
+                result["message_types"].append(msg.type)
+
             # Show role for sub-agent messages
-            role_prefix = f"[{role}] " if role != "assistant" else ""
-            
-            if msg_type == "THINKING":
-                content = delta.get("content", "")[:60]
+            role_prefix = f"[{msg.role}] " if msg.role != "assistant" else ""
+
+            if msg.type == "THINKING":
                 if show_thinking:
-                    print(f"{role_prefix}[THINKING] {content}...")
-            
-            elif msg_type == "PLANNING":
-                plan = delta.get("plan", {})
-                result["final_plan"] = plan
-                
+                    print(f"{role_prefix}[THINKING] {msg.content[:60]}...")
+
+            elif msg.type == "PLANNING":
+                plan = msg.plan
+                result["final_plan"] = {"title": plan.title, "steps": [{"description": s.description, "status": s.status} for s in plan.steps]}
+
                 if show_planning:
-                    title = plan.get("title", "Research Plan")
-                    steps = plan.get("steps", [])
-                    print(f"[PLANNING] {title}")
-                    for step in steps:
-                        status = step.get("status", "NOT_STARTED")
-                        desc = step.get("description", "")[:50]
+                    print(f"[PLANNING] {plan.title}")
+                    for step in plan.steps:
                         status_icon = {
                             "NOT_STARTED": "○",
                             "IN_PROGRESS": "◐",
                             "COMPLETED": "✓",
                             "SKIPPED": "⊘",
                             "FAILED": "✗"
-                        }.get(status, "○")
-                        print(f"  {status_icon} {desc}")
-            
-            elif msg_type == "ACTION":
-                tool = delta.get("tool_name")
-                result["tool_trajectory"].append(tool)
+                        }.get(step.status, "○")
+                        print(f"  {status_icon} {step.description[:50]}")
+
+            elif msg.type == "ACTION":
+                result["tool_trajectory"].append(msg.tool_name)
                 if show_actions:
-                    print(f"{role_prefix}[ACTION] {tool}")
-            
-            elif msg_type == "ANSWER":
-                content = delta.get("content", "")
-                result["answer"] += content
-                print(content, end="", flush=True)
-            
-            elif msg_type == "GROUNDING":
-                for ref in delta.get("references", []):
-                    source = ref.get("source", {})
-                    if source:
+                    print(f"{role_prefix}[ACTION] {msg.tool_name}")
+
+            elif msg.type == "ANSWER":
+                result["answer"] += msg.content
+                print(msg.content, end="", flush=True)
+
+            elif msg.type == "GROUNDING":
+                for ref in msg.references:
+                    if ref.source:
                         result["sources"].append({
-                            "type": source.get("type"),
-                            "headline": source.get("hd"),
-                            "timestamp": source.get("ts"),
-                            "source_name": source.get("src_name") or source.get("srcName"),
-                            "url": source.get("url"),
+                            "type": ref.source.type,
+                            "headline": ref.source.hd,
+                            "timestamp": ref.source.ts,
+                            "source_name": ref.source.src_name,
+                            "url": ref.source.url,
                         })
-            
-            elif msg_type == "COMPLETE":
-                usage = delta.get("usage", [])
-                result["usage"] = {
-                    "input_tokens": sum(u.get("input_tokens", 0) for u in usage),
-                    "output_tokens": sum(u.get("output_tokens", 0) for u in usage),
+
+            elif msg.type == "AUDIT":
+                for trace_data in msg.audit_traces:
+                    trace = parse_audit_trace(trace_data)
+                    if isinstance(trace, SubAgentStartedAuditV1):
+                        print(f"{role_prefix}[AUDIT] Sub-agent started: {trace.agent_role} (step {trace.step_index})")
+                        if trace.plan:
+                            print(f"        Plan: {trace.plan.title}")
+                            for i, step in enumerate(trace.plan.steps):
+                                print(f"          {i+1}. {step.description}")
+                    elif isinstance(trace, SubAgentCompletedAuditV1):
+                        tokens = sum(c.input_tokens + c.output_tokens for c in trace.consumption)
+                        print(f"{role_prefix}[AUDIT] Sub-agent completed: {'SUCCESS' if trace.success else 'FAILED'} ({tokens:,} tokens)")
+
+            elif msg.type == "COMPLETE":
+                items = msg.consumption
+                result["consumption"] = {
+                    "input_tokens": sum(c.input_tokens for c in items),
+                    "output_tokens": sum(c.output_tokens for c in items),
+                    "cached_tokens": sum(c.cached_tokens for c in items),
                 }
                 print(f"\n\n{'='*80}")
-                print(f"[COMPLETE] Tokens: {result['usage']['input_tokens']:,} in / {result['usage']['output_tokens']:,} out")
-    
+                print(f"[COMPLETE] Tokens: {result['consumption']['input_tokens']:,} in / {result['consumption']['output_tokens']:,} out")
+
+            elif msg.type == "TOOL_ERROR":
+                tool = msg.tool_name or "unknown"
+                print(f"{role_prefix}[TOOL_ERROR] {tool}: {msg.error}")
+
+            elif msg.type == "LLM_RETRY":
+                print(f"{role_prefix}[LLM_RETRY] {msg.message}")
+
     # Print research summary
     if show_summary:
         print_research_summary(result)
-    
+
     return result
-
-
 
 
 def execute_map_reduce(
@@ -168,9 +184,9 @@ def execute_map_reduce(
 ) -> dict:
     """
     Execute a workflow across multiple inputs in parallel.
-    
+
     Key insight: pass a LIST of inputs instead of a single input.
-    
+
     Args:
         template: Template definition
         input_list: List of input dicts - triggers map-reduce mode
@@ -182,9 +198,9 @@ def execute_map_reduce(
     """
     if client is None:
         client = get_client()
-    
-    result = {"answer": "", "worker_results": {}, "messages": [], "sources": [], "usage": {}}
-    
+
+    result = {"answer": "", "worker_results": {}, "messages": [], "sources": [], "consumption": {}}
+
     payload = {
         "template": template,
         "input": input_list,  # LIST triggers map-reduce mode!
@@ -193,51 +209,60 @@ def execute_map_reduce(
     }
     if time_range:
         payload["time_range"] = time_range
-    
+
     print(f"Map-Reduce: {len(input_list)} parallel workers")
     print(f"   Template: {template.get('name', 'Inline')}")
     print("=" * 80)
-    
+
     current_role = None
-    
+
     with client.stream("POST", "/v1/workflow/execute", json=payload) as response:
         response.raise_for_status()
-        
+
         for event in parse_workflow_stream(response):
-            delta = event.get("delta", {})
-            msg_type = delta.get("type")
-            role = delta.get("role", "assistant")
+            raw_delta = event.get("delta", {})
+            msg = parse_message(raw_delta)
             result["messages"].append(event)
-            
-            if role != current_role:
-                if role != "assistant":
-                    print(f"\n[Worker: {role}]")
+
+            if msg.role != current_role:
+                if msg.role != "assistant":
+                    print(f"\n[Worker: {msg.role}]")
                 else:
                     print(f"\n[Synthesizer]")
-                current_role = role
-            
-            if msg_type == "THINKING":
-                print(f"  [THINKING] {delta.get('content', '')[:50]}...")
-            elif msg_type == "ACTION":
-                print(f"  [ACTION] {delta.get('tool_name')}")
-            elif msg_type == "ANSWER":
-                content = delta.get("content", "")
-                result["answer"] += content
-                if role != "assistant":
-                    result["worker_results"].setdefault(role, "")
-                    result["worker_results"][role] += content
+                current_role = msg.role
+
+            if msg.type == "THINKING":
+                print(f"  [THINKING] {msg.content[:50]}...")
+            elif msg.type == "ACTION":
+                print(f"  [ACTION] {msg.tool_name}")
+            elif msg.type == "ANSWER":
+                result["answer"] += msg.content
+                if msg.role != "assistant":
+                    result["worker_results"].setdefault(msg.role, "")
+                    result["worker_results"][msg.role] += msg.content
                 else:
-                    print(content, end="", flush=True)
-            elif msg_type == "COMPLETE":
-                usage = delta.get("usage", [])
-                result["usage"] = {
-                    "input_tokens": sum(u.get("input_tokens", 0) for u in usage),
-                    "output_tokens": sum(u.get("output_tokens", 0) for u in usage),
+                    print(msg.content, end="", flush=True)
+            elif msg.type == "AUDIT":
+                for trace_data in msg.audit_traces:
+                    trace = parse_audit_trace(trace_data)
+                    if isinstance(trace, SubAgentStartedAuditV1):
+                        print(f"  [AUDIT] Sub-agent started: {trace.agent_role} (step {trace.step_index})")
+                        if trace.plan:
+                            print(f"          Plan: {trace.plan.title}")
+                    elif isinstance(trace, SubAgentCompletedAuditV1):
+                        tokens = sum(c.input_tokens + c.output_tokens for c in trace.consumption)
+                        print(f"  [AUDIT] Sub-agent completed: {'SUCCESS' if trace.success else 'FAILED'} ({tokens:,} tokens)")
+            elif msg.type == "COMPLETE":
+                items = msg.consumption
+                result["consumption"] = {
+                    "input_tokens": sum(c.input_tokens for c in items),
+                    "output_tokens": sum(c.output_tokens for c in items),
+                    "cached_tokens": sum(c.cached_tokens for c in items),
                 }
                 print(f"\n\n{'='*80}")
-                print(f"[COMPLETE] Workers: {len(result['worker_results'])} | Tokens: {result['usage']['input_tokens']:,} in / {result['usage']['output_tokens']:,} out")
-    
+                print(f"[COMPLETE] Workers: {len(result['worker_results'])} | Tokens: {result['consumption']['input_tokens']:,} in / {result['consumption']['output_tokens']:,} out")
+
     if show_summary:
         print_research_summary(result)
-    
+
     return result

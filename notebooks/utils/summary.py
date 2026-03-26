@@ -22,7 +22,7 @@ def print_research_summary(result: dict) -> None:
     print("=" * 80)
     
     # Token usage
-    _print_token_usage(result.get("usage", {}))
+    _print_token_usage(result.get("consumption", {}))
     
     # Message type distribution
     _print_message_distribution(result.get("message_types", []))
@@ -39,15 +39,18 @@ def print_research_summary(result: dict) -> None:
     print("\n" + "=" * 80)
 
 
-def _print_token_usage(usage: dict) -> None:
-    """Print token usage statistics."""
-    input_tokens = usage.get("input_tokens", 0)
-    output_tokens = usage.get("output_tokens", 0)
+def _print_token_usage(consumption: dict) -> None:
+    """Print token consumption statistics."""
+    input_tokens = consumption.get("input_tokens", 0)
+    output_tokens = consumption.get("output_tokens", 0)
+    cached_tokens = consumption.get("cached_tokens", 0)
     total_tokens = input_tokens + output_tokens
-    
+
     print(f"\n📊 TOKEN USAGE")
     print(f"   Input:  {input_tokens:,} tokens")
     print(f"   Output: {output_tokens:,} tokens")
+    if cached_tokens:
+        print(f"   Cached: {cached_tokens:,} tokens")
     print(f"   Total:  {total_tokens:,} tokens")
 
 

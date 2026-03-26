@@ -149,8 +149,6 @@ headers = {"X-API-Key": "your-api-key"}
 |-------|-------------|----------|
 | `lite` | Quick, single-pass research | Simple questions, real-time responses |
 | `standard` | Balanced depth and speed | Most research tasks |
-| `max-preview` | Deep multi-agent research | Comprehensive analysis |
-| `map-reduce` | Parallel execution | Portfolio-wide analysis |
 
 ### Message Types
 
@@ -162,11 +160,14 @@ Streaming responses contain these message types:
 | `ACTION` | Tool invocation |
 | `AUDIT` | Tool execution details and results |
 | `ANSWER` | Generated response text |
-| `CHART` | Vega-Lite chart specification |
 | `GROUNDING` | Source references with positions |
 | `PLANNING` | Research plan status updates |
-| `COMPLETE` | Execution finished with usage stats |
+| `COMPLETE` | Execution finished with consumption stats |
 | `ERROR` | Fatal error |
+| `TOOL_ERROR` | Recoverable error from a specific tool |
+| `LLM_RETRY` | Notification of a retry |
+| `STRUCTURED_OUTPUT` | Structured data extraction results |
+| `CHART` | Vega-Lite chart specification (preview) |
 
 ---
 
