@@ -68,7 +68,8 @@ with client.stream("POST", "/v1/research-agent", json={
 | 1 | [01_getting_started](notebooks/01_getting_started.ipynb) | API fundamentals | SSE streaming, message types |
 | 2 | [02_financial_research](notebooks/02_financial_research.ipynb) | Financial agent use cases | Grounding, follow-ups, filtering |
 | 3 | [03_workflow_templates](notebooks/03_workflow_templates.ipynb) | Automation & scale | Research plans, multi-agent, map-reduce |
-| 4 | [04_code_execution_charts](notebooks/04_code_execution_charts.ipynb) | **Bonus**: Data analysis | Python execution, Vega-Lite charts |
+| 4 | [04_code_execution_charts](notebooks/04_code_execution_charts.ipynb) | **Bonus**: Charts | Python execution, Vega-Lite charts |
+| 5 | [05_data_analysis](notebooks/05_data_analysis.ipynb) | **Bonus**: Data analysis | `bigdata_data` library, screening, multi-period statistics |
 
 ### Workshop Flow
 
@@ -100,9 +101,17 @@ with client.stream("POST", "/v1/research-agent", json={
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  04 - Code Execution & Charts (Bonus)                                   │
-│  Advanced data analysis:                                                │
+│  Visualize results from the sandbox:                                    │
 │  • Python code execution in sandboxed environment                       │
 │  • Vega-Lite chart generation and rendering                             │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│  05 - Financial Data Analysis (Bonus)                                   │
+│  Analyze data programmatically inside the sandbox:                      │
+│  • bigdata_data: fetch DataFrames directly in Python                    │
+│  • Screening, batched metric pulls, multi-period statistics             │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
